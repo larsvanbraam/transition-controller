@@ -1,19 +1,21 @@
-import { TweenMax, TimelineMax, Tween } from 'gsap';
+import { gsap, CSSPlugin } from 'gsap';
 import { ICreateTimelineOptions } from '../interface/ICreateTimelineOptions';
 import TransitionDirection from '../enum/TransitionDirection';
 import isFunction from 'lodash/isFunction';
 
+gsap.registerPlugin(CSSPlugin);
+
 /**
- * The create timeline method creates a new TimelineLite or TimelineMax timeline
+ * The create timeline method creates a gsap timeline
  *
  * @param {ICreateTimelineOptions} options
- * @returns {TimelineMax}
+ * @returns {gsap.core.Timeline}
  */
-export function createTimeline(options: ICreateTimelineOptions): TimelineMax {
+export function createTimeline(options: ICreateTimelineOptions): gsap.core.Timeline {
   let forward = true;
   let lastTime = 0;
 
-  const timeline = new TimelineMax({
+  const timeline = gsap.timeline({
     paused: true,
     onUpdate: () => {
       // GreenSock does not support onReverseStart on a timeline therefore we have this little method
@@ -51,10 +53,10 @@ export function createTimeline(options: ICreateTimelineOptions): TimelineMax {
  * inline styles. This method accepts a timeline and it will remove all
  * the inline styling and kill the timeline instance.
  *
- * @param {TimelineMax} timeline
+ * @param {gsap.core.Timeline} timeline
  * @returns {void}
  */
-export function killAndClearTimeline(timeline: TimelineMax): void {
+export function killAndClearTimeline(timeline: gsap.core.Timeline): void {
   clearTimeline(timeline);
   timeline.kill();
 }
@@ -63,17 +65,17 @@ export function killAndClearTimeline(timeline: TimelineMax): void {
  * Sometimes you do not want to kill the timeline but only kill the inline
  * styling. This method accepts a timeline and it will remove all the inline styling.
  *
- * @param {TimelineMax} timeline
+ * @param {gsap.core.Timeline} timeline
  * @returns {void}
  */
-export function clearTimeline(timeline: TimelineMax): void {
+export function clearTimeline(timeline: gsap.core.Timeline): void {
   // debugger;
-  timeline.getChildren().forEach(target => {
-    if ((<Tween>target).target) {
+  timeline.getChildren().forEach((target: gsap.core.Timeline | gsap.core.Tween) => {
+    if ('targets' in target && target.targets().length > 0) {
       // Note: When resetting a timeline clearing just the css properties does not clear the properties like autoAlpha or scale
-      TweenMax.set((<Tween>target).target, { clearProps: 'all' });
+      gsap.set(target.targets(), { clearProps: 'all' });
     } else {
-      clearTimeline(<TimelineMax>target);
+      clearTimeline(<gsap.core.Timeline>target);
     }
   });
   timeline.clear();
@@ -82,36 +84,45 @@ export function clearTimeline(timeline: TimelineMax): void {
 /**
  *  When you want to clone a timeline (for example when you want to nest it within
  *  another timeline but also still want to be able to play the original timeline
- *  this is the method you are looking for. It will create a new TimeLineLite or
- *  TimelineMax and re-add all the original animations and event listeners.
+ *  this is the method you are looking for. It will create a new timeline and
+ *  re-add all the original animations and event listeners.
  *
- * @param {gsap.gsap.TimelineMax} source
+ * @param {gsap.core.Timeline} source
  * @param {TransitionDirection} direction
- * @param {boolean} useTimelineMax
- * @returns {TimelineMax}
+ * @returns {gsap.core.Timeline}
  */
-export function cloneTimeline(source: TimelineMax, direction: TransitionDirection): TimelineMax {
+export function cloneTimeline(
+  source: gsap.core.Timeline,
+  direction: TransitionDirection,
+): gsap.core.Timeline {
   const children = source.getChildren(false);
-  const timeline = new TimelineMax(source.vars);
+  const timeline = gsap.timeline(source.vars);
 
-  const parseChild = (child, timeline) => {
-    if (child.getChildren) {
+  const parseChild = (
+    child: gsap.core.Timeline | gsap.core.Tween,
+    timeline: gsap.core.Timeline,
+  ) => {
+    if ('getChildren' in child) {
       const children = child.getChildren(false);
-      const subTimeline = new TimelineMax(child.vars);
+      const subTimeline = gsap.timeline(child.vars);
       // Parse the child animations
-      children.forEach(child => parseChild(child, subTimeline));
+      children.forEach((child: gsap.core.Timeline | gsap.core.Tween) =>
+        parseChild(child, subTimeline),
+      );
       // Add the timeline to the parent timeline
       timeline.add(subTimeline.restart(), child._startTime);
     } else {
+      const targets = child.targets();
+
       if (child.vars.startAt) {
         if (direction === TransitionDirection.OUT) {
           throw new Error('Do not use fromTo when nesting transitionOutTimelines, use to instead!');
         }
-        const from = JSON.parse(JSON.stringify(child.vars.startAt));
-        // Clone the vars
-        const to = child.vars;
-        // Create the fromTo tween
-        timeline.fromTo(child.target, child._duration, from, to, child._startTime);
+        if (targets.length > 0) {
+          const from = JSON.parse(JSON.stringify(child.vars.startAt));
+          const to = { ...child.vars, duration: child.duration() };
+          timeline.fromTo(targets, from, to, child.startTime());
+        }
       } else {
         if (child.vars.runBackwards) {
           // When nesting timelines and the user defines a root timeline with a from the clone will
@@ -120,14 +131,15 @@ export function cloneTimeline(source: TimelineMax, direction: TransitionDirectio
           throw new Error(
             'Do not use from while nesting transitionInTimelines, use fromTo instead!',
           );
-        } else {
-          timeline.to(child.target, child._duration, child.vars, child._startTime);
+        } else if (targets.length > 0) {
+          const vars = { ...child.vars, duration: child.duration() };
+          timeline.to(targets, vars, child.startTime());
         }
       }
     }
   };
 
-  children.forEach(child => parseChild(child, timeline));
+  children.forEach((child: gsap.core.Timeline) => parseChild(child, timeline));
 
   return timeline;
 }
